@@ -1,0 +1,8 @@
+# Swift / SwiftPM build artifacts
+.build/
+.swiftpm/
+*.xcuserstate
+xcuserdata/
+
+# macOS
+.DS_Store
