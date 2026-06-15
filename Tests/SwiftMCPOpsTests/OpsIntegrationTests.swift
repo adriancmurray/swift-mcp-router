@@ -16,8 +16,11 @@ import SwiftMCPStore
 /// back to the local mock server fixture and records which one was used.
 final class OpsIntegrationTests: XCTestCase {
 
-    // Local mock fixture (echo tool) shipped with semantic-mcp-router.
-    static let mockServerPath = "/Users/adrian/studio/semantic-mcp-router/test/fixtures/mock-server.ts"
+    // Optional local stdio MCP server used only as a fallback when the
+    // `everything` reference server can't be spawned (no npx / no network).
+    // Set MOCK_MCP_SERVER_PATH to a local server entrypoint to enable it;
+    // unset (the default) means the test relies on the reference server alone.
+    static let mockServerPath = ProcessInfo.processInfo.environment["MOCK_MCP_SERVER_PATH"]
 
     private var tempDirectoryURL: URL!
     private var store: StoreManager!
@@ -53,9 +56,12 @@ final class OpsIntegrationTests: XCTestCase {
     }
 
     private func registerMock() throws {
+        guard let mockPath = OpsIntegrationTests.mockServerPath else {
+            throw XCTSkip("MOCK_MCP_SERVER_PATH not set; skipping mock fallback")
+        }
         let entry = ServerEntry(
             command: "npx",
-            args: ["-y", "tsx", OpsIntegrationTests.mockServerPath],
+            args: ["-y", "tsx", mockPath],
             env: nil,
             disabled: false
         )
@@ -95,13 +101,17 @@ final class OpsIntegrationTests: XCTestCase {
             expectedSubstring: "hello-mock"
         )
 
-        // Try the everything reference server first; fall back to the mock.
+        // Try the everything reference server first; fall back to the mock
+        // only when one was configured via MOCK_MCP_SERVER_PATH.
         var usedCandidate: Candidate?
         var harvestToolCount = 0
         var lastError: String = ""
 
+        var candidates: [Candidate] = [everything]
+        if OpsIntegrationTests.mockServerPath != nil { candidates.append(mock) }
+
         let ops = self.ops!
-        for candidate in [everything, mock] {
+        for candidate in candidates {
             // Clean any prior registration from a failed attempt.
             try? store.removeServer(name: candidate.name)
             if candidate.name == "everything" {

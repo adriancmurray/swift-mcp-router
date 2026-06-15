@@ -6,3 +6,15 @@ xcuserdata/
 
 # macOS
 .DS_Store
+
+# Agent-generated docs / scratch (keep the public repo clean)
+CLAUDE.md
+CLAUDE_HANDOFF*.md
+*_HANDOFF.md
+AGENTS.md
+GEMINI.md
+.claude/
+.cursor/
+.windsurf/
+.aider*
+.gemini/
