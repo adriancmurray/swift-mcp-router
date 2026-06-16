@@ -161,14 +161,14 @@ public actor StdioTransport: MCPTransport {
                 // EOF: flush any remainder and detach the handler.
                 if let last = stderrBuffer.flush() {
                     let trimmed = last.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { print("[\(name) stderr] \(trimmed)") }
+                    if !trimmed.isEmpty { mcpLog("[\(name) stderr] \(trimmed)") }
                 }
                 handle.readabilityHandler = nil
                 return
             }
             for line in stderrBuffer.append(chunk) {
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { print("[\(name) stderr] \(trimmed)") }
+                if !trimmed.isEmpty { mcpLog("[\(name) stderr] \(trimmed)") }
             }
         }
 

@@ -79,7 +79,7 @@ public final class StoreManager: Sendable {
             let data = try Data(contentsOf: routerConfigURL)
             return try JSONDecoder().decode(RouterConfig.self, from: data)
         } catch {
-            print("[StoreManager] Failed to read/parse router_config.json: \(error)")
+            mcpLog("[StoreManager] Failed to read/parse router_config.json: \(error)")
             return RouterConfig(mcpServers: [:])
         }
     }
@@ -120,7 +120,7 @@ public final class StoreManager: Sendable {
     public func setExposure(name: String, mode: ExposureMode) throws {
         var config = readRouterConfig()
         guard var entry = config.mcpServers[name] else {
-            print("[StoreManager] setExposure: server \"\(name)\" not found")
+            mcpLog("[StoreManager] setExposure: server \"\(name)\" not found")
             return
         }
         if mode == .routed {
@@ -140,7 +140,7 @@ public final class StoreManager: Sendable {
     public func toggleServer(name: String, active: Bool) throws {
         var config = readRouterConfig()
         guard var entry = config.mcpServers[name] else {
-            print("[StoreManager] toggleServer: server \"\(name)\" not found")
+            mcpLog("[StoreManager] toggleServer: server \"\(name)\" not found")
             return
         }
         if active {
@@ -155,7 +155,7 @@ public final class StoreManager: Sendable {
     public func removeServer(name: String) throws {
         var config = readRouterConfig()
         guard config.mcpServers.keys.contains(name) else {
-            print("[StoreManager] removeServer: server \"\(name)\" not found")
+            mcpLog("[StoreManager] removeServer: server \"\(name)\" not found")
             return
         }
         config.mcpServers.removeValue(forKey: name)
@@ -210,7 +210,7 @@ public final class StoreManager: Sendable {
             if let server = byName[name] {
                 resolved.append(server)
             } else {
-                print("[StoreManager] namespace \"\(nsName)\" references unknown server \"\(name)\" (skipped)")
+                mcpLog("[StoreManager] namespace \"\(nsName)\" references unknown server \"\(name)\" (skipped)")
             }
         }
         return resolved.sorted { $0.name.compare($1.name) == .orderedAscending }
@@ -219,7 +219,7 @@ public final class StoreManager: Sendable {
     public func removeNamespace(name: String) throws {
         var config = readRouterConfig()
         guard var ns = config.namespaces, ns.keys.contains(name) else {
-            print("[StoreManager] removeNamespace: namespace \"\(name)\" not found")
+            mcpLog("[StoreManager] removeNamespace: namespace \"\(name)\" not found")
             return
         }
         ns.removeValue(forKey: name)
@@ -232,7 +232,7 @@ public final class StoreManager: Sendable {
     public func setToolOverride(server: String, tool: String, override: ToolOverride) throws {
         var config = readRouterConfig()
         guard var entry = config.mcpServers[server] else {
-            print("[StoreManager] setToolOverride: server \"\(server)\" not found")
+            mcpLog("[StoreManager] setToolOverride: server \"\(server)\" not found")
             return
         }
         var tools = entry.tools ?? [:]
@@ -269,7 +269,7 @@ public final class StoreManager: Sendable {
             let data = try Data(contentsOf: rulesStateURL)
             return try JSONDecoder().decode(RulesState.self, from: data)
         } catch {
-            print("[StoreManager] Failed to read rules_state.json: \(error)")
+            mcpLog("[StoreManager] Failed to read rules_state.json: \(error)")
             return [:]
         }
     }
@@ -297,7 +297,7 @@ public final class StoreManager: Sendable {
             }
             return rules.sorted { $0.filename.compare($1.filename) == .orderedAscending }
         } catch {
-            print("[StoreManager] Failed to list rules: \(error)")
+            mcpLog("[StoreManager] Failed to list rules: \(error)")
             return []
         }
     }
@@ -314,7 +314,7 @@ public final class StoreManager: Sendable {
     public func deployRule(filename: String, workspaceDir: String, editor: RuleEditor) -> String? {
         let sourceURL = rulesDirURL.appendingPathComponent(filename)
         guard FileManager.default.fileExists(atPath: sourceURL.path) else {
-            print("[StoreManager] deployRule: source rule \"\(filename)\" not found")
+            mcpLog("[StoreManager] deployRule: source rule \"\(filename)\" not found")
             return nil
         }
         
@@ -322,7 +322,7 @@ public final class StoreManager: Sendable {
         do {
             content = try String(contentsOf: sourceURL, encoding: .utf8)
         } catch {
-            print("[StoreManager] deployRule: failed to read source \"\(filename)\": \(error)")
+            mcpLog("[StoreManager] deployRule: failed to read source \"\(filename)\": \(error)")
             return nil
         }
         
@@ -356,7 +356,7 @@ public final class StoreManager: Sendable {
             try content.write(to: targetURL, atomically: true, encoding: .utf8)
             return targetURL.path
         } catch {
-            print("[StoreManager] deployRule: failed to write to \"\(targetURL.path)\": \(error)")
+            mcpLog("[StoreManager] deployRule: failed to write to \"\(targetURL.path)\": \(error)")
             return nil
         }
     }
@@ -428,12 +428,12 @@ public final class StoreManager: Sendable {
                         
                         records.append(IndexableToolRecord(name: name, description: description, serverName: serverName, schemaJSON: schemaJSON))
                     } catch {
-                        print("[StoreManager] failed to read schema \(fileURL.lastPathComponent): \(error)")
+                        mcpLog("[StoreManager] failed to read schema \(fileURL.lastPathComponent): \(error)")
                     }
                 }
             }
         } catch {
-            print("[StoreManager] failed to list indexable tools: \(error)")
+            mcpLog("[StoreManager] failed to list indexable tools: \(error)")
         }
         
         return records.sorted { $0.name.compare($1.name) == .orderedAscending }
@@ -449,7 +449,7 @@ public final class StoreManager: Sendable {
             let data = try Data(contentsOf: usageURL)
             return try JSONDecoder().decode(Usage.self, from: data)
         } catch {
-            print("[StoreManager] Failed to read usage.json: \(error)")
+            mcpLog("[StoreManager] Failed to read usage.json: \(error)")
             return [:]
         }
     }
@@ -461,7 +461,7 @@ public final class StoreManager: Sendable {
             usage[toolName] = (usage[toolName] ?? 0) + delta
             try atomicWriteJSON(usageURL, value: usage)
         } catch {
-            print("[StoreManager] Failed to record usage for \"\(toolName)\": \(error)")
+            mcpLog("[StoreManager] Failed to record usage for \"\(toolName)\": \(error)")
         }
     }
     
@@ -480,12 +480,12 @@ public final class StoreManager: Sendable {
                     let baseName = fileURL.deletingPathExtension().lastPathComponent
                     skills.append(parseSkill(content: content, fileBaseName: baseName))
                 } catch {
-                    print("[StoreManager] Failed to read skill \"\(fileURL.lastPathComponent)\": \(error)")
+                    mcpLog("[StoreManager] Failed to read skill \"\(fileURL.lastPathComponent)\": \(error)")
                 }
             }
             return skills.sorted { $0.title.compare($1.title) == .orderedAscending }
         } catch {
-            print("[StoreManager] Failed to list skills: \(error)")
+            mcpLog("[StoreManager] Failed to list skills: \(error)")
             return []
         }
     }
@@ -497,7 +497,7 @@ public final class StoreManager: Sendable {
             let content = try String(contentsOf: fileURL, encoding: .utf8)
             return parseSkill(content: content, fileBaseName: slug)
         } catch {
-            print("[StoreManager] Failed to read skill \"\(slug)\": \(error)")
+            mcpLog("[StoreManager] Failed to read skill \"\(slug)\": \(error)")
             return nil
         }
     }
@@ -531,7 +531,7 @@ public final class StoreManager: Sendable {
     
     public func toggleSkill(slug: String, active: Bool) throws {
         guard var skill = readSkill(slug: slug) else {
-            print("[StoreManager] toggleSkill: skill \"\(slug)\" not found")
+            mcpLog("[StoreManager] toggleSkill: skill \"\(slug)\" not found")
             return
         }
         skill.active = active

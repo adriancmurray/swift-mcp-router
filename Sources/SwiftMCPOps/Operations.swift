@@ -50,7 +50,7 @@ public final class Operations: Sendable {
             do {
                 _ = try await harvest(serverName: name)
             } catch {
-                print("[Operations] auto-harvest failed on add for \(name): \(error.localizedDescription)")
+                mcpLog("[Operations] auto-harvest failed on add for \(name): \(error.localizedDescription)")
             }
         }
         

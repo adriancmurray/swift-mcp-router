@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import SwiftMCP  // mcpLog — diagnostics must go to stderr, never stdout
 
 /// A native file watcher for hot-reloading configurations using macOS DispatchSourceFS
 public final class StoreWatcher: @unchecked Sendable {
@@ -33,7 +34,7 @@ public final class StoreWatcher: @unchecked Sendable {
         
         let fd = open(parentDirURL.path, O_EVTONLY)
         guard fd >= 0 else {
-            print("[Watcher] Failed to open parent directory: \(parentDirURL.path)")
+            mcpLog("[Watcher] Failed to open parent directory: \(parentDirURL.path)")
             return
         }
         
@@ -55,7 +56,7 @@ public final class StoreWatcher: @unchecked Sendable {
         self.dispatchSource = source
         source.resume()
         
-        print("[Watcher] Started watching: \(fileURL.lastPathComponent) (via parent: \(parentDirURL.path))")
+        mcpLog("[Watcher] Started watching: \(fileURL.lastPathComponent) (via parent: \(parentDirURL.path))")
     }
     
     public func stop() {
@@ -73,7 +74,7 @@ public final class StoreWatcher: @unchecked Sendable {
             let currentDate = self.getFileModificationDate()
             if currentDate != self.lastModificationDate {
                 self.lastModificationDate = currentDate
-                print("[Watcher] Configuration change detected for \(self.fileURL.lastPathComponent)")
+                mcpLog("[Watcher] Configuration change detected for \(self.fileURL.lastPathComponent)")
                 self.onChange()
             }
         }

@@ -141,7 +141,7 @@ public actor MCPClient {
                     let msg = try decoder.decode(JSONRPCMessage.self, from: data)
                     await self.handleIncomingMessage(msg)
                 } catch {
-                    print("[MCPClient] Failed to parse line: \(line). Error: \(error)")
+                    mcpLog("[MCPClient] Failed to parse line: \(line). Error: \(error)")
                 }
             }
             await self?.handleStreamFinish()
@@ -155,9 +155,9 @@ public actor MCPClient {
                 continuation.resume(returning: resp)
             }
         case .request(let req):
-            print("[MCPClient] Server request not supported: \(req.method)")
+            mcpLog("[MCPClient] Server request not supported: \(req.method)")
         case .notification(let notif):
-            print("[MCPClient] Server notification: \(notif.method)")
+            mcpLog("[MCPClient] Server notification: \(notif.method)")
         }
     }
     
