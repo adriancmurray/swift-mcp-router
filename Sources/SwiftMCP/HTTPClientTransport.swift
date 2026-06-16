@@ -37,12 +37,27 @@ public actor HTTPClientTransport: MCPTransport {
     private var sessionId: String?
     private var continuation: AsyncStream<String>.Continuation?
     private var started = false
+    /// One reader task per in-flight POST, so a server that keeps its SSE stream
+    /// open doesn't block `send`. Cancelled on `close()`.
+    private var readers: [Task<Void, Never>] = []
 
-    public init(serverName: String, url: URL, headers: [String: String], session: URLSession = .shared) {
+    public init(serverName: String, url: URL, headers: [String: String], session: URLSession? = nil) {
         self.serverName = serverName
         self.endpoint = url
         self.rawHeaders = headers
-        self.session = session
+        // A bounded session by default: a flaky or wedged remote must NOT be able
+        // to hang the router forever. `timeoutIntervalForRequest` bounds inactivity
+        // between bytes; `timeoutIntervalForResource` bounds a single request total.
+        // Tests inject their own session.
+        if let session {
+            self.session = session
+        } else {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 30
+            cfg.timeoutIntervalForResource = 120
+            cfg.waitsForConnectivity = false
+            self.session = URLSession(configuration: cfg)
+        }
     }
 
     public func start() async throws -> AsyncStream<String> {
@@ -83,7 +98,12 @@ public actor HTTPClientTransport: MCPTransport {
         for (k, v) in resolvedHeaders { req.setValue(v, forHTTPHeaderField: k) }
         req.httpBody = Data(message.utf8)
 
-        let (data, response) = try await session.data(for: req)
+        // Stream the reply with bytes(for:) rather than data(for:): a Streamable
+        // HTTP server may keep its SSE response open after the reply (for
+        // server-initiated messages), and data(for:) would block until the
+        // connection closes — wedging the router. bytes(for:) returns once the
+        // headers arrive; the body is then pumped incrementally.
+        let (bytes, response) = try await session.bytes(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw MCPError.connectionFailed("Non-HTTP response from \(endpoint.absoluteString)")
         }
@@ -94,24 +114,77 @@ public actor HTTPClientTransport: MCPTransport {
         }
 
         guard (200..<300).contains(http.statusCode) else {
-            let body = String(decoding: data, as: UTF8.self).prefix(200)
-            throw MCPError.connectionFailed("HTTP \(http.statusCode) from \(serverName) (\(endpoint.absoluteString)): \(body)")
+            throw MCPError.connectionFailed("HTTP \(http.statusCode) from \(serverName) (\(endpoint.absoluteString))")
         }
 
-        // 202 Accepted (or an empty body) acknowledges a notification/response
-        // with nothing to deliver back to the client.
-        if http.statusCode == 202 || data.isEmpty { return }
+        // 202 Accepted / 204 No Content acknowledge a notification with no reply.
+        if http.statusCode == 202 || http.statusCode == 204 { return }
 
-        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-        for line in HTTPClientTransport.decodeMessages(data: data, contentType: contentType) {
-            continuation?.yield(line)
+        // Pump the body on a detached reader so `send` returns promptly and a
+        // kept-open stream can't block it; the reply flows into the shared
+        // AsyncStream and resolves the waiting request. Tracked for cancellation.
+        let isSSE = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("text/event-stream")
+        let reader = Task { [weak self] in
+            guard let self else { return }
+            await self.pump(bytes, isSSE: isSSE)
         }
+        readers.append(reader)
+        readers.removeAll { $0.isCancelled }
     }
 
     public func close() async {
+        for r in readers { r.cancel() }
+        readers.removeAll()
         continuation?.finish()
         continuation = nil
         started = false
+    }
+
+    /// Read a response body to completion, yielding each JSON-RPC message into the
+    /// shared stream. SSE: emit each event's `data:` payload as it arrives. Plain
+    /// JSON: collect the body and emit it once. Errors/cancellation end quietly —
+    /// the request's continuation is failed elsewhere if no reply ever comes.
+    private func pump(_ bytes: URLSession.AsyncBytes, isSSE: Bool) async {
+        do {
+            if isSSE {
+                var dataLines: [String] = []
+                for try await line in bytes.lines {
+                    if Task.isCancelled { break }
+                    if line.isEmpty {
+                        flush(&dataLines)
+                    } else if line.hasPrefix("data:") {
+                        var p = String(line.dropFirst("data:".count))
+                        if p.hasPrefix(" ") { p.removeFirst() }
+                        dataLines.append(p)
+                    }
+                    // ignore comments (`:`) and event:/id:/retry: fields
+                }
+                flush(&dataLines)
+            } else {
+                var buf = Data()
+                for try await b in bytes {
+                    if Task.isCancelled { break }
+                    buf.append(b)
+                }
+                let text = String(decoding: buf, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { continuation?.yield(text.replacingOccurrences(of: "\n", with: " ")) }
+            }
+        } catch {
+            // The request errored or timed out (the bounded session guarantees it
+            // eventually does). End the shared stream so MCPClient fails any
+            // pending request instead of waiting forever — a wedged remote must
+            // surface as an error, never a hang. The orchestrator reaps and can
+            // re-spawn the client on the next call.
+            continuation?.finish()
+        }
+    }
+
+    /// Emit one SSE event's accumulated `data:` lines as a single JSON-RPC message.
+    private func flush(_ dataLines: inout [String]) {
+        guard !dataLines.isEmpty else { return }
+        let joined = dataLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        dataLines.removeAll()
+        if !joined.isEmpty { continuation?.yield(joined.replacingOccurrences(of: "\n", with: " ")) }
     }
 
     // MARK: - Pure reply parsing (unit-testable, no network)
