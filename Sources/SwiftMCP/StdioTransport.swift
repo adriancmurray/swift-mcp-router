@@ -114,12 +114,12 @@ public actor StdioTransport: MCPTransport {
         // env setup: prefix arguments with command name
         p.arguments = [command] + args
         
-        // Merge env variables, resolving any ${vault:NAME} references against the
-        // macOS Keychain (Engur's Vault) so secrets are injected here, at spawn,
-        // and never stored in plaintext in router_config.json.
+        // Merge env variables, resolving any ${vault:NAME} references through
+        // Engur's Vault broker (with the user's approval) so secrets are injected
+        // here, at spawn, and never stored in plaintext in router_config.json.
         var processEnv = ProcessInfo.processInfo.environment
         for (k, v) in env {
-            processEnv[k] = VaultSecretResolver.resolve(v)
+            processEnv[k] = VaultSecretResolver.resolve(v, server: serverName)
         }
         p.environment = processEnv
         
