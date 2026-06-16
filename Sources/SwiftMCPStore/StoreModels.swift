@@ -20,19 +20,34 @@ public struct ToolOverride: Codable, Sendable, Equatable {
     }
 }
 
-/// Configured entry for an MCP server in router_config.json
+/// Configured entry for an MCP server in router_config.json.
+///
+/// Two transport shapes coexist: a **local stdio** server carries `command`
+/// (+ `args`/`env`); a **remote (hosted)** server carries `url` (+ optional
+/// auth `headers`). `command` is therefore optional — a remote entry has none.
+/// Header values may contain `${vault:NAME}` references resolved by the Vault
+/// broker at connect, exactly like env values, so auth tokens never sit in
+/// plaintext in router_config.json.
 public struct ServerEntry: Codable, Sendable, Equatable {
-    public var command: String
+    public var command: String?
     public var args: [String]?
     public var env: [String: String]?
+    /// Remote (hosted) endpoint URL. When set, the router dials this over
+    /// Streamable HTTP instead of spawning a child process.
+    public var url: String?
+    /// Auth/config headers sent with each request to a remote endpoint. May
+    /// contain `${vault:NAME}` references.
+    public var headers: [String: String]?
     public var disabled: Bool?
     public var tools: [String: ToolOverride]?
     public var exposure: ExposureMode?
-    
-    public init(command: String, args: [String]? = nil, env: [String: String]? = nil, disabled: Bool? = nil, tools: [String: ToolOverride]? = nil, exposure: ExposureMode? = nil) {
+
+    public init(command: String? = nil, args: [String]? = nil, env: [String: String]? = nil, url: String? = nil, headers: [String: String]? = nil, disabled: Bool? = nil, tools: [String: ToolOverride]? = nil, exposure: ExposureMode? = nil) {
         self.command = command
         self.args = args
         self.env = env
+        self.url = url
+        self.headers = headers
         self.disabled = disabled
         self.tools = tools
         self.exposure = exposure
@@ -68,16 +83,25 @@ public struct ServerInfo: Sendable, Equatable, Identifiable {
     public var command: String
     public var args: [String]
     public var env: [String: String]
+    /// Remote (hosted) endpoint URL, or nil for a local stdio server.
+    public var url: String?
+    /// Auth/config headers for a remote endpoint (may carry `${vault:NAME}`).
+    public var headers: [String: String]
     public var disabled: Bool
     public var tools: [String: ToolOverride]
     public var exposure: ExposureMode
     public var active: Bool
-    
-    public init(name: String, command: String, args: [String] = [], env: [String: String] = [:], disabled: Bool = false, tools: [String: ToolOverride] = [:], exposure: ExposureMode = .routed, active: Bool = true) {
+
+    /// True when this server is reached over the network rather than spawned.
+    public var isRemote: Bool { url != nil }
+
+    public init(name: String, command: String, args: [String] = [], env: [String: String] = [:], url: String? = nil, headers: [String: String] = [:], disabled: Bool = false, tools: [String: ToolOverride] = [:], exposure: ExposureMode = .routed, active: Bool = true) {
         self.name = name
         self.command = command
         self.args = args
         self.env = env
+        self.url = url
+        self.headers = headers
         self.disabled = disabled
         self.tools = tools
         self.exposure = exposure

@@ -212,8 +212,8 @@ public actor ChildMCPOrchestrator {
         }
         return eligible.map { s in
             let count = counts[s.name, default: 0]
-            let cmd = ([s.command] + s.args).joined(separator: " ")
-            let description = "\(count) tool\(count == 1 ? "" : "s") — \(cmd)"
+            let target = s.isRemote ? (s.url ?? "remote") : ([s.command] + s.args).joined(separator: " ")
+            let description = "\(count) tool\(count == 1 ? "" : "s") — \(target)"
             return ServerListInfo(
                 name: s.name,
                 description: description,
@@ -231,15 +231,10 @@ public actor ChildMCPOrchestrator {
             return client
         }
         
-        FileHandle.standardError.write("[Orchestrator] Spawning child server: \(server.name)\n".data(using: .utf8)!)
-        
-        let transport = StdioTransport(
-            serverName: server.name,
-            command: server.command,
-            args: server.args,
-            env: server.env
-        )
-        
+        FileHandle.standardError.write("[Orchestrator] \(server.isRemote ? "Connecting to remote" : "Spawning child") server: \(server.name)\n".data(using: .utf8)!)
+
+        let transport = TransportFactory.make(for: server)
+
         let client = MCPClient(
             transport: transport,
             clientName: clientName,

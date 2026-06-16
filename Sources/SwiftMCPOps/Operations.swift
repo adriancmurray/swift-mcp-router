@@ -97,12 +97,7 @@ public final class Operations: Sendable {
                 continue
             }
             
-            let transport = StdioTransport(
-                serverName: s.name,
-                command: s.command,
-                args: s.args,
-                env: s.env
-            )
+            let transport = TransportFactory.make(for: s)
             let client = MCPClient(
                 transport: transport,
                 clientName: "SwiftMCPHarvest-\(s.name)",
@@ -184,12 +179,7 @@ public final class Operations: Sendable {
     ) async throws -> MCPCallToolResult {
         let (server, originalName) = try resolveToolCallTarget(prefixedName: prefixedName, namespace: namespace)
         
-        let transport = StdioTransport(
-            serverName: server.name,
-            command: server.command,
-            args: server.args,
-            env: server.env
-        )
+        let transport = TransportFactory.make(for: server)
         let client = MCPClient(
             transport: transport,
             clientName: "SwiftMCPOneshot-\(server.name)",

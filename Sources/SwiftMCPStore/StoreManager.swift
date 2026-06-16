@@ -93,9 +93,11 @@ public final class StoreManager: Sendable {
         return config.mcpServers.map { (name, entry) in
             ServerInfo(
                 name: name,
-                command: entry.command,
+                command: entry.command ?? "",
                 args: entry.args ?? [],
                 env: entry.env ?? [:],
+                url: entry.url,
+                headers: entry.headers ?? [:],
                 disabled: entry.disabled ?? false,
                 tools: entry.tools ?? [:],
                 exposure: entry.exposure ?? .routed,
