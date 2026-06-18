@@ -284,9 +284,11 @@ public final class StoreManager: Sendable {
         do {
             let files = try FileManager.default.contentsOfDirectory(atPath: rulesDirURL.path)
             var rules: [RuleInfo] = []
+            let junk: Set<String> = [".DS_Store", ".git", ".gitignore", ".localized"]
             for file in files {
-                // Real rule files only: markdown/.mdc, never dotfiles (.DS_Store etc.).
-                if !file.hasPrefix(".") && (file.hasSuffix(".md") || file.hasSuffix(".mdc")) {
+                // Include markdown/.mdc rules AND editor dotfile-rules
+                // (.cursorrules/.clinerules), but skip OS/VCS junk like .DS_Store.
+                if !junk.contains(file) && (file.hasSuffix(".md") || file.hasSuffix(".mdc") || file.hasPrefix(".")) {
                     let st = state[file]
                     rules.append(RuleInfo(
                         filename: file,
