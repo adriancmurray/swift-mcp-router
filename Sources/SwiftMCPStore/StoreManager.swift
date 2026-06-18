@@ -285,7 +285,8 @@ public final class StoreManager: Sendable {
             let files = try FileManager.default.contentsOfDirectory(atPath: rulesDirURL.path)
             var rules: [RuleInfo] = []
             for file in files {
-                if file.hasPrefix(".") || file.hasSuffix(".md") || file.hasSuffix(".mdc") {
+                // Real rule files only: markdown/.mdc, never dotfiles (.DS_Store etc.).
+                if !file.hasPrefix(".") && (file.hasSuffix(".md") || file.hasSuffix(".mdc")) {
                     let st = state[file]
                     rules.append(RuleInfo(
                         filename: file,
@@ -302,6 +303,14 @@ public final class StoreManager: Sendable {
         }
     }
     
+    /// Read a rule file's raw markdown by filename. Live read-through (no cache)
+    /// so the router always serves the current on-disk version.
+    public func readRule(filename: String) -> String? {
+        let url = rulesDirURL.appendingPathComponent(filename)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
     public func inferEditor(filename: String) -> RuleEditor {
         let f = filename.lowercased()
         if f.contains("cursor") || f.hasSuffix(".mdc") { return .cursor }

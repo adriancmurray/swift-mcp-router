@@ -194,6 +194,27 @@ let ROUTER_TOOLS = [
             ],
             "required": ["query"]
         ] as [String: Any])
+    ),
+    ClientTool(
+        name: "list_rules",
+        description: "List the active system rules in effect through Agent Studio (filename + scope). Use read_rules to load their full text.",
+        inputSchema: AnyCodable([
+            "type": "object",
+            "properties": [:]
+        ] as [String: Any])
+    ),
+    ClientTool(
+        name: "read_rules",
+        description: "Load system rules to follow. With no argument, returns the full text of every ACTIVE rule (the effective ruleset). Pass a filename to read one specific rule.",
+        inputSchema: AnyCodable([
+            "type": "object",
+            "properties": [
+                "filename": [
+                    "type": "string",
+                    "description": "Optional. A specific rule filename from list_rules; omit to get all active rules combined."
+                ]
+            ]
+        ] as [String: Any])
     )
 ]
 
@@ -459,6 +480,39 @@ func processRequest(_ req: JSONRPCRequest) async {
                 
                 sendResponse(id: id, result: textResult(text: "Skills matching your intent (load one with read_skill):\n\n\(formatted)"), error: nil)
                 
+            } else if toolName == "list_rules" {
+                let rules = store.listRules().filter { $0.isActive }
+                if rules.isEmpty {
+                    sendResponse(id: id, result: textResult(text: "No active rules are in effect."), error: nil)
+                    return
+                }
+                let lines = rules.map { r in
+                    "- **\(r.filename)**\(r.isGlobal ? " (global)" : "")"
+                }.joined(separator: "\n")
+                sendResponse(id: id, result: textResult(text: "Active rules (load full text with read_rules):\n\n\(lines)"), error: nil)
+
+            } else if toolName == "read_rules" {
+                let argsDict = toolArgs?.value as? [String: Any]
+                if let filename = argsDict?["filename"] as? String, !filename.isEmpty {
+                    guard let body = store.readRule(filename: filename) else {
+                        sendResponse(id: id, result: nil, error: JSONRPCError(code: 404, message: "Rule \"\(filename)\" not found. Use list_rules to find a valid filename."))
+                        return
+                    }
+                    sendResponse(id: id, result: textResult(text: body), error: nil)
+                    return
+                }
+                // No filename: return the full effective ruleset (every active rule).
+                let rules = store.listRules().filter { $0.isActive }
+                if rules.isEmpty {
+                    sendResponse(id: id, result: textResult(text: "No active rules are in effect."), error: nil)
+                    return
+                }
+                let composed = rules.compactMap { r -> String? in
+                    guard let body = store.readRule(filename: r.filename) else { return nil }
+                    return "## \(r.filename)\n\n\(body.trimmingCharacters(in: .whitespacesAndNewlines))"
+                }.joined(separator: "\n\n---\n\n")
+                sendResponse(id: id, result: textResult(text: composed), error: nil)
+
             } else if await orchestrator.isDirectTool(prefixedName: toolName, store: store) {
                 logErr("[Router] Routing direct tool call: \(toolName)")
                 executedChildTool = toolName
