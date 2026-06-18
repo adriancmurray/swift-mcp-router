@@ -1,6 +1,27 @@
 import Foundation
 import SwiftMCP
 
+/// Reasons a `RouterConfig` is rejected before being written to disk.
+public enum RouterConfigError: Error, CustomStringConvertible {
+    /// A server is keyed by an empty (or whitespace-only) name.
+    case emptyServerName
+    /// A server entry has neither a non-empty `command` nor a non-empty `url`.
+    case serverMissingTransport(String)
+    /// A namespace references a server name not present in `mcpServers`.
+    case namespaceRefsUnknownServer(namespace: String, server: String)
+
+    public var description: String {
+        switch self {
+        case .emptyServerName:
+            return "router_config invalid: a server entry has an empty name"
+        case .serverMissingTransport(let name):
+            return "router_config invalid: server \"\(name)\" has neither a command nor a url"
+        case .namespaceRefsUnknownServer(let namespace, let server):
+            return "router_config invalid: namespace \"\(namespace)\" references unknown server \"\(server)\""
+        }
+    }
+}
+
 public final class StoreManager: Sendable {
     public let rootURL: URL
     
@@ -84,7 +105,34 @@ public final class StoreManager: Sendable {
         }
     }
     
+    /// Validate a `RouterConfig` before it is allowed to hit disk.
+    ///
+    /// This is the single seam every write path funnels through, so an invalid
+    /// shape can never be persisted to `router_config.json`. Rejects:
+    /// - an empty server name (map key),
+    /// - a server entry with neither a non-empty `command` nor a non-empty `url`
+    ///   (no usable transport — local stdio vs. remote HTTP),
+    /// - a namespace whose member list references a server absent from `mcpServers`.
+    public func validateRouterConfig(_ config: RouterConfig) throws {
+        for (name, entry) in config.mcpServers {
+            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw RouterConfigError.emptyServerName
+            }
+            let hasCommand = !(entry.command ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasURL = !(entry.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !hasCommand && !hasURL {
+                throw RouterConfigError.serverMissingTransport(name)
+            }
+        }
+        for (nsName, ns) in config.namespaces ?? [:] {
+            for server in ns.servers where config.mcpServers[server] == nil {
+                throw RouterConfigError.namespaceRefsUnknownServer(namespace: nsName, server: server)
+            }
+        }
+    }
+
     public func writeRouterConfig(_ config: RouterConfig) throws {
+        try validateRouterConfig(config)
         try atomicWriteJSON(routerConfigURL, value: config)
     }
     

@@ -74,20 +74,24 @@ final class StoreTests: XCTestCase {
         try store.addServer(name: "server-a", entry: ServerEntry(command: "a"))
         try store.addServer(name: "server-b", entry: ServerEntry(command: "b"))
         
-        // Define namespace with server-a only
-        try store.setNamespace(name: "group-1", servers: ["server-a", "server-missing"], description: "Test Description")
-        
+        // A namespace referencing a server absent from mcpServers is rejected
+        // at write time by validateRouterConfig.
+        XCTAssertThrowsError(try store.setNamespace(name: "group-1", servers: ["server-a", "server-missing"], description: "Test Description"))
+
+        // Define a valid namespace (only known servers).
+        try store.setNamespace(name: "group-1", servers: ["server-a"], description: "Test Description")
+
         let namespaces = store.listNamespaces()
         XCTAssertEqual(namespaces.count, 1)
         XCTAssertEqual(namespaces[0].name, "group-1")
-        XCTAssertEqual(namespaces[0].servers, ["server-a", "server-missing"])
+        XCTAssertEqual(namespaces[0].servers, ["server-a"])
         XCTAssertEqual(namespaces[0].description, "Test Description")
-        
+
         // Resolve namespace
         let resolved = try store.resolveServersForNamespace("group-1")
         XCTAssertEqual(resolved.count, 1)
         XCTAssertEqual(resolved[0].name, "server-a")
-        
+
         // Resolve invalid namespace should throw
         XCTAssertThrowsError(try store.resolveServersForNamespace("invalid-group"))
         
@@ -96,6 +100,55 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(resolvedAll.count, 2)
     }
     
+    func testValidateRouterConfig() throws {
+        // Valid: local stdio (command) and remote (url) entries.
+        XCTAssertNoThrow(try store.validateRouterConfig(
+            RouterConfig(mcpServers: [
+                "local": ServerEntry(command: "node"),
+                "remote": ServerEntry(url: "https://example.com/mcp"),
+            ])
+        ))
+
+        // Empty server name.
+        XCTAssertThrowsError(try store.validateRouterConfig(
+            RouterConfig(mcpServers: ["": ServerEntry(command: "node")])
+        )) { error in
+            guard case RouterConfigError.emptyServerName = error else {
+                return XCTFail("expected emptyServerName, got \(error)")
+            }
+        }
+
+        // No transport: neither command nor url.
+        XCTAssertThrowsError(try store.validateRouterConfig(
+            RouterConfig(mcpServers: ["bad": ServerEntry(args: ["x"])])
+        )) { error in
+            guard case RouterConfigError.serverMissingTransport("bad") = error else {
+                return XCTFail("expected serverMissingTransport(bad), got \(error)")
+            }
+        }
+
+        // Whitespace-only command counts as no transport.
+        XCTAssertThrowsError(try store.validateRouterConfig(
+            RouterConfig(mcpServers: ["blank": ServerEntry(command: "   ")])
+        )) { error in
+            guard case RouterConfigError.serverMissingTransport("blank") = error else {
+                return XCTFail("expected serverMissingTransport(blank), got \(error)")
+            }
+        }
+
+        // Namespace references an unknown server.
+        XCTAssertThrowsError(try store.validateRouterConfig(
+            RouterConfig(
+                mcpServers: ["known": ServerEntry(command: "node")],
+                namespaces: ["grp": Namespace(servers: ["known", "ghost"])]
+            )
+        )) { error in
+            guard case RouterConfigError.namespaceRefsUnknownServer(namespace: "grp", server: "ghost") = error else {
+                return XCTFail("expected namespaceRefsUnknownServer(grp, ghost), got \(error)")
+            }
+        }
+    }
+
     func testRuleStateLifecycle() throws {
         try store.ensureScaffold()
         
