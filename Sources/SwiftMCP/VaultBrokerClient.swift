@@ -20,9 +20,17 @@ enum VaultBrokerClient {
     }
 
     /// Resolve one secret by name. `server` is forwarded so the broker's approval
-    /// prompt can name the requester. Blocks up to `timeout` (the broker may be
-    /// waiting on the user); returns nil on timeout/denial/absence/error.
-    static func resolve(name: String, server: String?, timeout: TimeInterval = 120) -> String? {
+    /// prompt can name the requester.
+    ///
+    /// `command` and `cwd` are OPTIONAL agent-injection fields (see vault_inject):
+    /// when `command` is non-nil the broker treats this as an agent-chosen command,
+    /// shows the command in the consent UI, and scopes the grant to
+    /// `(command, secret)` instead of `(server, secret)`. Omitting both keeps
+    /// today's `(server, secret)` behavior — old callers are unaffected.
+    ///
+    /// Blocks up to `timeout` (the broker may be waiting on the user); returns nil
+    /// on timeout/denial/absence/error.
+    static func resolve(name: String, server: String?, command: String? = nil, cwd: String? = nil, timeout: TimeInterval = 120) -> String? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -35,6 +43,11 @@ enum VaultBrokerClient {
 
         var request: [String: Any] = ["op": "resolve", "name": name]
         if let server, !server.isEmpty { request["server"] = server }
+        // Agent-injection fields (vault_inject): present `command` ⇒ command-scoped
+        // consent on the broker side. Omitted entirely when nil/empty so the wire
+        // shape is byte-identical to a normal resolve for existing callers.
+        if let command, !command.isEmpty { request["command"] = command }
+        if let cwd, !cwd.isEmpty { request["cwd"] = cwd }
         guard let body = try? JSONSerialization.data(withJSONObject: request),
               writeAll(fd, body + Data([0x0A])) else { return nil }
 

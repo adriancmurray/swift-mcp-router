@@ -48,4 +48,27 @@ public enum VaultSecretResolver {
     public static func resolve(_ value: String, server: String?) -> String {
         resolve(value) { name in VaultBrokerClient.resolve(name: name, server: server) }
     }
+
+    /// Resolve `${vault:NAME}` placeholders for an agent-chosen command, passing
+    /// the full `command` (and optional `cwd`) to the broker so consent is shown
+    /// and scoped to that command. Collects the substituted secret values so the
+    /// caller can redact them from output, and records any names the broker
+    /// refused so the caller can abort before running a partially-resolved command.
+    public static func resolveForInjection(
+        _ value: String,
+        command: String,
+        cwd: String?,
+        server: String,
+        into secrets: inout Set<String>,
+        unresolved: inout [String]
+    ) -> String {
+        resolve(value) { name in
+            if let secret = VaultBrokerClient.resolve(name: name, server: server, command: command, cwd: cwd) {
+                if !secret.isEmpty { secrets.insert(secret) }
+                return secret
+            }
+            unresolved.append(name)
+            return nil // leaves the placeholder verbatim; caller treats as a hard failure
+        }
+    }
 }

@@ -215,6 +215,28 @@ let ROUTER_TOOLS = [
                 ]
             ]
         ] as [String: Any])
+    ),
+    ClientTool(
+        name: "vault_inject",
+        description: "Run a command that USES a secret from the Engur Vault without ever exposing the secret to you. Put `${vault:NAME}` references in `command` and/or `env_vars`; the router resolves them through the Vault broker, which shows the user the exact command and asks for command-scoped consent. The resolved command runs via /bin/zsh -c; stdout/stderr are returned with every secret value redacted to [REDACTED]. The raw secret is NEVER returned. NEVER use the `security` CLI or scan the keychain to get a secret — that bypasses consent.",
+        inputSchema: AnyCodable([
+            "type": "object",
+            "properties": [
+                "command": [
+                    "type": "string",
+                    "description": "Shell command to run (via /bin/zsh -c). May contain ${vault:NAME} references that get resolved before execution. This exact string is shown to the user for consent."
+                ],
+                "env_vars": [
+                    "type": "object",
+                    "description": "Optional environment variables merged into the command's process environment. Values may contain ${vault:NAME} references (the usual way to pass a secret, e.g. {\"CLOUDFLARE_API_TOKEN\": \"${vault:CF_TOKEN}\"})."
+                ],
+                "cwd": [
+                    "type": "string",
+                    "description": "Optional working directory to run the command in."
+                ]
+            ],
+            "required": ["command"]
+        ] as [String: Any])
     )
 ]
 
@@ -512,6 +534,85 @@ func processRequest(_ req: JSONRPCRequest) async {
                     return "## \(r.filename)\n\n\(body.trimmingCharacters(in: .whitespacesAndNewlines))"
                 }.joined(separator: "\n\n---\n\n")
                 sendResponse(id: id, result: textResult(text: composed), error: nil)
+
+            } else if toolName == "vault_inject" {
+                guard let argsDict = toolArgs?.value as? [String: Any],
+                      let command = argsDict["command"] as? String, !command.isEmpty else {
+                    sendResponse(id: id, result: nil, error: JSONRPCError(code: -32602, message: "Missing required 'command' parameter"))
+                    return
+                }
+                let cwd = (argsDict["cwd"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let rawEnv = (argsDict["env_vars"] as? [String: Any]) ?? [:]
+
+                // Resolve every ${vault:NAME} in command + env_vars through the broker,
+                // PASSING the full command so consent is shown and the grant is scoped
+                // to (command, secret). Server label "vault_inject" marks the audit
+                // trail as an agent-injected use.
+                var secrets = Set<String>()
+                var unresolved: [String] = []
+                let resolvedCommand = VaultSecretResolver.resolveForInjection(
+                    command, command: command, cwd: cwd, server: "vault_inject",
+                    into: &secrets, unresolved: &unresolved)
+                var resolvedEnv: [String: String] = [:]
+                for (key, value) in rawEnv {
+                    let str = (value as? String) ?? "\(value)"
+                    resolvedEnv[key] = VaultSecretResolver.resolveForInjection(
+                        str, command: command, cwd: cwd, server: "vault_inject",
+                        into: &secrets, unresolved: &unresolved)
+                }
+
+                // Abort on ANY denial/absence — never run a partially-resolved command.
+                if !unresolved.isEmpty {
+                    let names = Array(Set(unresolved)).sorted().joined(separator: ", ")
+                    RouterMiddleware.logCall(tool: "vault_inject", ok: false, error: "denied/unresolved: \(names)", store: store)
+                    sendResponse(id: id, result: textResult(text: "vault_inject aborted: the following secret reference(s) could not be resolved (consent denied, secret absent, or Engur not running): \(names). The command was NOT run."), error: nil)
+                    return
+                }
+
+                // Run the resolved command via /bin/zsh -c with env_vars merged in.
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
+                proc.arguments = ["-c", resolvedCommand]
+                var env = ProcessInfo.processInfo.environment
+                for (k, v) in resolvedEnv { env[k] = v }
+                proc.environment = env
+                if let cwd { proc.currentDirectoryURL = URL(fileURLWithPath: cwd) }
+
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                proc.standardOutput = outPipe
+                proc.standardError = errPipe
+
+                do {
+                    try proc.run()
+                } catch {
+                    RouterMiddleware.logCall(tool: "vault_inject", ok: false, error: "spawn failed: \(error)", store: store)
+                    sendResponse(id: id, result: textResult(text: "vault_inject failed to start the command: \(error.localizedDescription)"), error: nil)
+                    return
+                }
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                let exitCode = proc.terminationStatus
+
+                // Redact every resolved secret value from output (hygiene; the real
+                // boundary is the command-scoped consent above).
+                func redact(_ s: String) -> String {
+                    var out = s
+                    for secret in secrets where !secret.isEmpty {
+                        out = out.replacingOccurrences(of: secret, with: "[REDACTED]")
+                    }
+                    return out
+                }
+                let stdout = redact(String(data: outData, encoding: .utf8) ?? "")
+                let stderr = redact(String(data: errData, encoding: .utf8) ?? "")
+
+                RouterMiddleware.logCall(tool: "vault_inject", ok: exitCode == 0, store: store)
+
+                var report = "Exit code: \(exitCode)"
+                if !stdout.isEmpty { report += "\n\n--- stdout ---\n\(stdout)" }
+                if !stderr.isEmpty { report += "\n\n--- stderr ---\n\(stderr)" }
+                sendResponse(id: id, result: textResult(text: report), error: nil)
 
             } else if await orchestrator.isDirectTool(prefixedName: toolName, store: store) {
                 logErr("[Router] Routing direct tool call: \(toolName)")
