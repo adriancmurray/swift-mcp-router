@@ -20,13 +20,20 @@ public struct ServerListInfo: Codable, Sendable {
     public let active: Bool
     public let warm: Bool
     public let toolCount: Int
-    
-    public init(name: String, description: String, active: Bool, warm: Bool, toolCount: Int) {
+    /// The unambiguous discovery state, computed from (toolCount, warm,
+    /// last harvest/connect error) — never inferred downstream from toolCount.
+    public let state: DiscoveryState
+    /// The connect/harvest error reason, when one was captured this session.
+    public let error: String?
+
+    public init(name: String, description: String, active: Bool, warm: Bool, toolCount: Int, state: DiscoveryState, error: String? = nil) {
         self.name = name
         self.description = description
         self.active = active
         self.warm = warm
         self.toolCount = toolCount
+        self.state = state
+        self.error = error
     }
 }
 
@@ -48,6 +55,10 @@ public actor ChildMCPOrchestrator {
     private var exposedToReal: [String: ResolvedToolTarget] = [:]
     private var activeSet: Set<String>?
     private var knownServerNames: Set<String> = []
+    /// Last connect/harvest error per server this session, so `listServers` can
+    /// report NEEDS_AUTH/FAILED with a real reason instead of a bare "0 tools".
+    /// A successful harvest clears the entry.
+    private var harvestErrors: [String: String] = [:]
     
     private let simulator = SemanticIndexSimulator()
     
@@ -75,8 +86,10 @@ public actor ChildMCPOrchestrator {
             if hasCached { continue }
             FileHandle.standardError.write("[Orchestrator] Direct server \"\(s.name)\" has no cached schema. Harvesting...\n".data(using: .utf8)!)
             do {
-                _ = try await ops.harvest(serverName: s.name)
+                let results = try await ops.harvest(serverName: s.name)
+                recordHarvest(results)
             } catch {
+                harvestErrors[s.name] = error.localizedDescription
                 FileHandle.standardError.write("[Orchestrator] Harvest of \"\(s.name)\" failed: \(error.localizedDescription)\n".data(using: .utf8)!)
             }
         }
@@ -203,7 +216,20 @@ public actor ChildMCPOrchestrator {
         return simulator.search(query: query, topK: limit)
     }
     
-    /// List active/warm status of all eligible child servers
+    /// Fold harvest results into the per-server error map: a failure records its
+    /// reason; a success clears any stale error so a recovered server reads clean.
+    private func recordHarvest(_ results: [HarvestResult]) {
+        for r in results {
+            if r.ok {
+                harvestErrors[r.server] = nil
+            } else if let err = r.error {
+                harvestErrors[r.server] = err
+            }
+        }
+    }
+
+    /// List active/warm status of all eligible child servers, each tagged with an
+    /// unambiguous `DiscoveryState` derived from (toolCount, warm, last error).
     public func listServers(store: StoreManager) -> [ServerListInfo] {
         let eligible = eligibleServers(store: store)
         var counts: [String: Int] = [:]
@@ -212,14 +238,24 @@ public actor ChildMCPOrchestrator {
         }
         return eligible.map { s in
             let count = counts[s.name, default: 0]
+            let warm = clients.keys.contains(s.name)
+            let err = harvestErrors[s.name]
             let target = s.isRemote ? (s.url ?? "remote") : ([s.command] + s.args).joined(separator: " ")
+            let state = DiscoveryState.classify(.init(
+                toolCount: count,
+                harvestError: err,
+                // A warm client or a recorded harvest outcome both mean we tried.
+                attempted: warm || err != nil
+            ))
             let description = "\(count) tool\(count == 1 ? "" : "s") — \(target)"
             return ServerListInfo(
                 name: s.name,
                 description: description,
                 active: activeSet?.contains(s.name) ?? true,
-                warm: clients.keys.contains(s.name),
-                toolCount: count
+                warm: warm,
+                toolCount: count,
+                state: state,
+                error: err
             )
         }.sorted { $0.name.compare($1.name) == .orderedAscending }
     }
@@ -310,8 +346,10 @@ public actor ChildMCPOrchestrator {
         if !hasCached {
             let ops = Operations(store: store)
             do {
-                _ = try await ops.harvest(serverName: serverName)
+                let results = try await ops.harvest(serverName: serverName)
+                recordHarvest(results)
             } catch {
+                harvestErrors[serverName] = error.localizedDescription
                 FileHandle.standardError.write("[Orchestrator] On-the-fly harvest of \"\(serverName)\" failed: \(error.localizedDescription)\n".data(using: .utf8)!)
             }
         }

@@ -80,6 +80,29 @@ func textResult(text: String) -> AnyCodable {
     ])
 }
 
+/// Render one `list_servers` line with an explicit discovery state + actionable
+/// reason, so an agent never has to guess what "[active] (cold) — 0 tools" means.
+/// e.g. `- **Figma MCP Server** [NEEDS_AUTH] — 401 from https://mcp.figma.com/mcp`
+func formatServerLine(_ s: ServerListInfo) -> String {
+    let warmth = s.warm ? "warm" : "cold"
+    let activeTag = s.active ? "active" : "released"
+    // Prefer the captured error as the reason; otherwise an action-oriented hint.
+    let reason: String
+    switch s.state {
+    case .available:
+        reason = s.description
+    case .needsActivation:
+        reason = "not warmed yet — call use_server(\"\(s.name)\") or search_tools to activate"
+    case .needsAuth:
+        reason = s.error ?? "missing credential — grant the required secret in the Vault, then use_server"
+    case .failed:
+        reason = "connect/harvest failed: \(s.error ?? "unknown error")"
+    case .emptyByDesign:
+        reason = "connected but exposes no tools"
+    }
+    return "- **\(s.name)** [\(s.state.rawValue)] (\(activeTag), \(warmth)) — \(reason)"
+}
+
 // MARK: - Local Tool Definitions
 
 let ROUTER_TOOLS = [
@@ -355,7 +378,17 @@ func processRequest(_ req: JSONRPCRequest) async {
                 let matches = await orchestrator.search(query: query, limit: limit)
                 
                 if matches.isEmpty {
-                    let text = "No matching tools found for your query. Try different keywords, or list_servers / use_server to pull in a toolset."
+                    // The index only holds tools from harvested servers. If servers
+                    // are sitting in a non-AVAILABLE state, their tools are simply
+                    // not indexed yet — surface them so the miss is explained, not
+                    // mistaken for "no such tool exists".
+                    let dormant = await orchestrator.listServers(store: store)
+                        .filter { $0.state != .available }
+                    var text = "No matching tools found for your query. Try different keywords, or list_servers / use_server to pull in a toolset."
+                    if !dormant.isEmpty {
+                        let lines = dormant.map { formatServerLine($0) }.joined(separator: "\n")
+                        text += "\n\nNote: these servers have tools that are NOT yet searchable in their current state:\n\(lines)"
+                    }
                     sendResponse(id: id, result: textResult(text: text), error: nil)
                     return
                 }
@@ -411,10 +444,9 @@ func processRequest(_ req: JSONRPCRequest) async {
                     sendResponse(id: id, result: textResult(text: "No child servers are configured/eligible."), error: nil)
                     return
                 }
-                let lines = servers.map { s in
-                    "- **\(s.name)** \(s.active ? "[active]" : "[released]") \(s.warm ? "(warm)" : "(cold)") — \(s.description)"
-                }.joined(separator: "\n")
-                sendResponse(id: id, result: textResult(text: "Child MCP servers:\n\n\(lines)"), error: nil)
+                let lines = servers.map { formatServerLine($0) }.joined(separator: "\n")
+                let legend = "State legend: AVAILABLE (tools ready) · NEEDS_ACTIVATION (run use_server to warm) · NEEDS_AUTH (missing credential) · FAILED (connect/harvest error) · EMPTY_BY_DESIGN (connected, exposes no tools)."
+                sendResponse(id: id, result: textResult(text: "Child MCP servers:\n\n\(lines)\n\n\(legend)"), error: nil)
                 
             } else if toolName == "use_server" {
                 guard let argsDict = toolArgs?.value as? [String: Any],
