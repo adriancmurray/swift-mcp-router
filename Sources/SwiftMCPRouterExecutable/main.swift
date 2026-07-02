@@ -180,7 +180,7 @@ let ROUTER_TOOLS = [
     ),
     ClientTool(
         name: "list_skills",
-        description: "List the skills available through Agent Studio (name + one-line description). Use read_skill to load a skill's full instructions.",
+        description: "List the skills available through Engur (name + one-line description). Use read_skill to load a skill's full instructions.",
         inputSchema: AnyCodable([
             "type": "object",
             "properties": [:]
@@ -220,7 +220,7 @@ let ROUTER_TOOLS = [
     ),
     ClientTool(
         name: "list_rules",
-        description: "List the active system rules in effect through Agent Studio (filename + scope). Use read_rules to load their full text.",
+        description: "List the active system rules in effect through Engur (filename + scope). Use read_rules to load their full text.",
         inputSchema: AnyCodable([
             "type": "object",
             "properties": [:]
@@ -472,7 +472,7 @@ func processRequest(_ req: JSONRPCRequest) async {
             } else if toolName == "list_skills" {
                 let skills = store.listSkills().filter { $0.active }
                 if skills.isEmpty {
-                    sendResponse(id: id, result: textResult(text: "No active skills are available through Agent Studio."), error: nil)
+                    sendResponse(id: id, result: textResult(text: "No active skills are available through Engur."), error: nil)
                     return
                 }
                 let lines = skills.map { s in

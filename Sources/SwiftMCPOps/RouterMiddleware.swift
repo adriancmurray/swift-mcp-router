@@ -22,13 +22,17 @@ public enum RouterMiddleware {
     /// to `.null`. We therefore construct the dictionary out of enum cases
     /// directly so the real content is preserved.
     ///
-    /// `isError` semantics match the TS router: a bool when the child reported
-    /// one, otherwise the key is `null` (present-but-null), which is what the
-    /// previous code emitted via `callResult.isError as Any`.
+    /// `isError` is ALWAYS a real boolean: the child's value when it reported
+    /// one, otherwise `false` (the spec default for the optional
+    /// `CallToolResult.isError`). It must NEVER be JSON `null` — a present-but-
+    /// null `isError` fails strict MCP client schema validation (`expected
+    /// boolean, received null`) and makes agents see a spurious error on a
+    /// successful call. Children that omit `isError` (spec-legal) decode to
+    /// `nil` here; we resolve that to `false` so the envelope is always valid.
     public static func toolCallResult(_ result: MCPCallToolResult) -> AnyCodable {
         return .dictionary([
             "content": .array(result.content),
-            "isError": result.isError.map(AnyCodable.bool) ?? .null,
+            "isError": .bool(result.isError ?? false),
         ])
     }
 

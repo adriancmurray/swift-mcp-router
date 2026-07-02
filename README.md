@@ -53,7 +53,7 @@ a stdio server (typically with `env.PATH` set to a login-shell PATH so it can re
 
 ## Related
 
-This engine powers [Agent Studio](https://dech.app), a macOS control plane for wiring the
+This engine powers [Engur](https://engur.app), a macOS control plane for wiring the
 router across agent tools (Claude, Codex, Antigravity, and others) and managing shared
 rules and skills.
 

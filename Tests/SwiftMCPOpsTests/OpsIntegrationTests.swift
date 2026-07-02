@@ -197,6 +197,8 @@ final class OpsIntegrationTests: XCTestCase {
         XCTAssertTrue(encodedStr.contains(candidate.expectedSubstring),
                       "router-encoded result lost the live returned text: \(encodedStr)")
         XCTAssertFalse(encodedStr.contains("[null]"), "router-encoded result nulled content: \(encodedStr)")
+        XCTAssertFalse(encodedStr.contains("\"isError\":null"),
+                       "router-encoded result must never emit isError:null: \(encodedStr)")
 
         // --- logCall against the real store writes a shaped line.
         RouterMiddleware.logCall(tool: prefixed, ok: callResult.isError != true, store: store)
@@ -226,7 +228,11 @@ final class OpsIntegrationTests: XCTestCase {
 
         let result = RouterMiddleware.toolCallResult(callResult)
 
-        // Structural assertions: content[0].text survives, isError is null.
+        // Structural assertions: content[0].text survives, and an absent child
+        // `isError` resolves to the boolean `false` — NEVER JSON null. A
+        // present-but-null `isError` fails strict MCP client validation
+        // ("expected boolean, received null"), making agents see a spurious
+        // error on success (Bug: cosmetic-but-confusing response envelope).
         guard case .dictionary(let dict) = result,
               case .array(let content)? = dict["content"],
               case .dictionary(let block0)? = content.first,
@@ -234,14 +240,15 @@ final class OpsIntegrationTests: XCTestCase {
             return XCTFail("response structure collapsed: \(result)")
         }
         XCTAssertEqual(text, "Echo: \(sent)", "content text must survive the router encoder")
-        XCTAssertEqual(dict["isError"], AnyCodable.null, "absent isError must encode as null")
+        XCTAssertEqual(dict["isError"], AnyCodable.bool(false), "absent isError must default to the boolean false, not null")
 
-        // Wire-level assertion: the encoded JSON contains the real text and no
-        // null content block (the exact symptom of the regression).
+        // Wire-level assertion: the encoded JSON contains the real text, no
+        // null content block, and never a null isError (the exact symptom).
         let data = try JSONEncoder().encode(result)
         let json = String(data: data, encoding: .utf8)!
         XCTAssertTrue(json.contains("Echo: \(sent)"), "encoded JSON lost the real text: \(json)")
         XCTAssertFalse(json.contains("[null]"), "encoded JSON contains a nulled content block: \(json)")
+        XCTAssertFalse(json.contains("\"isError\":null"), "encoded JSON must never emit isError:null: \(json)")
 
         // isError = true must encode as a real bool, not null.
         let errResult = RouterMiddleware.toolCallResult(
